@@ -1,0 +1,60 @@
+name: CyberGuardian Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number (optional)
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cyberguardian-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  trigger:
+    if: github.event_name == 'workflow_dispatch' || github.event.action != 'closed' || github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger X-AGENT review
+        env:
+          TRIGGER_URL: ${{ vars.CYBERGUARDIAN_TRIGGER_URL }}
+          SERVICE_TOKEN: ${{ secrets.CYBERGUARDIAN_SERVICE_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.request
+
+          url = os.environ.get("TRIGGER_URL", "").strip()
+          token = os.environ.get("SERVICE_TOKEN", "").strip()
+          if not url or not token:
+              print("CyberGuardian trigger URL/token not configured; skipping.")
+              sys.exit(0)
+
+          payload = {"repo": os.environ["REPO"]}
+          pr = os.environ.get("PR_NUMBER", "").strip()
+          if pr.isdigit():
+              payload["pr_number"] = int(pr)
+
+          request = urllib.request.Request(
+              url,
+              data=json.dumps(payload).encode("utf-8"),
+              method="POST",
+              headers={
+                  "Content-Type": "application/json",
+                  "X-Service-Token": token,
+              },
+          )
+          with urllib.request.urlopen(request, timeout=30) as response:
+              print(response.status, response.read().decode("utf-8"))
+          PY
